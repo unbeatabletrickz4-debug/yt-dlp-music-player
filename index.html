@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yt-dlp Music Player</title>
+<style>
+  :root { color-scheme: dark; --bg:#111; --card:#1c1c22; --text:#f2f2f2; --muted:#9a9aa5; --accent:#e5484d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:760px; margin:0 auto; padding:20px 16px 140px; }
+  h1 { font-size:22px; margin:8px 0 16px; }
+  .row { display:flex; gap:8px; margin-bottom:10px; }
+  input[type=text] { flex:1; padding:12px; border-radius:10px; border:1px solid #333; background:var(--card); color:var(--text); min-width:0; }
+  button { padding:12px 16px; border:0; border-radius:10px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  button.secondary { background:#2c2c35; color:var(--text); }
+  #status { color:var(--muted); min-height:20px; margin:6px 0 14px; }
+  .track { display:flex; gap:12px; align-items:center; background:var(--card); padding:10px; border-radius:12px; margin-bottom:8px; cursor:pointer; }
+  .track img { width:52px; height:52px; object-fit:cover; border-radius:8px; background:#333; }
+  .track .t { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .track .u { color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .track.playing { outline:2px solid var(--accent); }
+  .track .del { margin-left:auto; background:transparent; color:var(--muted); padding:6px; }
+  footer { position:fixed; left:0; right:0; bottom:0; background:#18181e; border-top:1px solid #2a2a33; padding:12px 16px; }
+  footer .inner { max-width:760px; margin:0 auto; }
+  #now { font-weight:600; margin-bottom:8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .controls { display:flex; align-items:center; gap:10px; }
+  .controls button { padding:10px 14px; }
+  input[type=range] { flex:1; }
+  #time { color:var(--muted); font-size:13px; white-space:nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎵 yt-dlp Music Player</h1>
+  <div class="row">
+    <input id="url" type="text" placeholder="Paste a YouTube / SoundCloud / any yt-dlp link…">
+    <button id="add">Add</button>
+  </div>
+  <div class="row">
+    <input id="q" type="text" placeholder="Or search YouTube…">
+    <button id="search" class="secondary">Search</button>
+  </div>
+  <div id="status"></div>
+  <div id="results"></div>
+  <h2 style="font-size:16px;margin:18px 0 10px">Queue</h2>
+  <div id="queue"></div>
+</main>
+<footer>
+  <div class="inner">
+    <div id="now">Nothing playing</div>
+    <div class="controls">
+      <button id="prev" class="secondary">⏮</button>
+      <button id="play">▶️</button>
+      <button id="next" class="secondary">⏭</button>
+      <input id="seek" type="range" min="0" max="1000" value="0">
+      <span id="time">0:00 / 0:00</span>
+      <input id="vol" type="range" min="0" max="100" value="90" style="flex:0 0 90px">
+    </div>
+  </div>
+</footer>
+<audio id="audio"></audio>
+<script>
+const $ = id => document.getElementById(id);
+const audio = $('audio');
+let queue = JSON.parse(localStorage.getItem('queue') || '[]');
+let current = -1;
+
+const save = () => localStorage.setItem('queue', JSON.stringify(queue));
+const fmt = s => { s = Math.max(0, Math.floor(s||0)); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); };
+const setStatus = t => $('status').textContent = t || '';
+
+function renderQueue() {
+  $('queue').innerHTML = '';
+  queue.forEach((tr, i) => {
+    const d = document.createElement('div');
+    d.className = 'track' + (i === current ? ' playing' : '');
+    d.innerHTML = `<img src="${tr.thumbnail||''}" alt=""><div style="min-width:0"><div class="t"></div><div class="u"></div></div><button class="del">✕</button>`;
+    d.querySelector('.t').textContent = tr.title;
+    d.querySelector('.u').textContent = (tr.uploader||'') + (tr.duration ? ' • ' + fmt(tr.duration) : '');
+    d.onclick = () => play(i);
+    d.querySelector('.del').onclick = e => { e.stopPropagation(); queue.splice(i,1); save(); renderQueue(); };
+    $('queue').appendChild(d);
+  });
+}
+
+async function addByUrl(url) {
+  setStatus('Loading with yt-dlp…');
+  try {
+    const r = await fetch('/api/info?url=' + encodeURIComponent(url));
+    const info = await r.json();
+    if (!r.ok) throw new Error(info.error || 'Failed');
+    info.webpage_url = info.webpage_url || url;
+    queue.push(info); save(); renderQueue();
+    setStatus('Added: ' + info.title);
+    if (current === -1) play(queue.length - 1);
+  } catch (e) { setStatus('Error: ' + e.message); }
+}
+
+function play(i) {
+  if (i < 0 || i >= queue.length) return;
+  current = i;
+  const tr = queue[i];
+  $('now').textContent = tr.title + (tr.uploader ? ' — ' + tr.uploader : '');
+  audio.src = '/api/stream?url=' + encodeURIComponent(tr.webpage_url);
+  audio.play().catch(()=>{});
+  $('play').textContent = '⏸';
+  renderQueue();
+}
+
+$('add').onclick = () => { const v = $('url').value.trim(); if (v) { addByUrl(v); $('url').value=''; } };
+$('url').addEventListener('keydown', e => { if (e.key === 'Enter') $('add').click(); });
+$('search').onclick = async () => {
+  const q = $('q').value.trim(); if (!q) return;
+  setStatus('Searching…'); $('results').innerHTML = '';
+  try {
+    const r = await fetch('/api/search?q=' + encodeURIComponent(q));
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'Search failed');
+    setStatus(data.results.length ? 'Tap a result to add it:' : 'No results');
+    data.results.forEach(res => {
+      const d = document.createElement('div');
+      d.className = 'track';
+      d.innerHTML = `<img src="${res.thumbnail||''}" alt=""><div style="min-width:0"><div class="t"></div><div class="u"></div></div>`;
+      d.querySelector('.t').textContent = res.title;
+      d.querySelector('.u').textContent = res.uploader || '';
+      d.onclick = () => { queue.push(res); save(); renderQueue(); setStatus('Added: ' + res.title); };
+      $('results').appendChild(d);
+    });
+  } catch (e) { setStatus('Error: ' + e.message); }
+};
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') $('search').click(); });
+$('play').onclick = () => { if (!audio.src && queue.length) return play(0); audio.paused ? audio.play() : audio.pause(); };
+audio.onplay = () => $('play').textContent = '⏸';
+audio.onpause = () => $('play').textContent = '▶️';
+audio.onended = () => { if (current + 1 < queue.length) play(current + 1); };
+$('next').onclick = () => play(current + 1);
+$('prev').onclick = () => play(current - 1);
+audio.ontimeupdate = () => {
+  if (audio.duration) $('seek').value = Math.floor(audio.currentTime / audio.duration * 1000);
+  $('time').textContent = fmt(audio.currentTime) + ' / ' + fmt(audio.duration);
+};
+$('seek').oninput = () => { if (audio.duration) audio.currentTime = $('seek').value / 1000 * audio.duration; };
+$('vol').oninput = () => audio.volume = $('vol').value / 100;
+audio.volume = 0.9;
+renderQueue();
+</script>
+</body>
+</html>
